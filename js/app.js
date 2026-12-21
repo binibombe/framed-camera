@@ -168,6 +168,7 @@
     right.style.transform = "translateY(" + -deg * 1.6 + "px) rotate(" + deg + "deg)";
     const level = Math.abs(deg) < 1.15;
     els.horizon.classList.toggle("is-level", level);
+    els.horizon.dataset.tilt = deg.toFixed(2);
     updateReady();
   }
 
@@ -212,13 +213,14 @@
 
   function startTracking() {
     stopTracking();
-    state.trackTimer = setInterval(async () => {
+    state.trackTimer = setInterval(() => {
       if (!state.coach || state.custom || state.scanning || state.tracking || els.camera.hidden) return;
+      const source = currentSource();
+      if (!FramedAnalyze.sourceReady(source)) return;
       state.tracking = true;
       try {
-        const next = await FramedAnalyze.analyzeScene(currentSource(), {
+        const next = FramedAnalyze.analyzeScene(source, {
           level: Math.abs(state.level) < 1.15,
-          skipDetect: true,
         });
         const a = state.coach.box;
         const b = next.box;
@@ -240,7 +242,7 @@
       } finally {
         state.tracking = false;
       }
-    }, 1100);
+    }, 480);
   }
 
   function clearCoach() {
@@ -256,28 +258,82 @@
     updateReady();
   }
 
-  async function enableLevel() {
-    try {
-      if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
-        const res = await DeviceOrientationEvent.requestPermission();
-        if (res !== "granted") {
-          toast("Wasserwaage braucht die Bewegungsfreigabe");
-          return;
-        }
-      }
-      window.addEventListener("deviceorientation", onOrient, true);
-      state.levelReady = true;
-    } catch (err) {
-      toast("Wasserwaage ist hier nicht verfügbar");
+  function needsLevelPermission() {
+    return typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function";
+  }
+
+  function showLevelChip(show) {
+    const chip = $("btn-level-chip");
+    if (chip) chip.hidden = !show;
+  }
+
+  function attachLevelListener() {
+    if (state.levelListening) return;
+    window.addEventListener("deviceorientation", onOrient, true);
+    state.levelListening = true;
+    state.levelReady = true;
+    showLevelChip(false);
+  }
+
+  function requestLevelPermission() {
+    if (state.levelReady) return Promise.resolve(true);
+    if (!needsLevelPermission()) {
+      attachLevelListener();
+      return Promise.resolve(true);
     }
+    let pending;
+    try {
+      pending = DeviceOrientationEvent.requestPermission();
+    } catch (err) {
+      showLevelChip(true);
+      toast("Wasserwaage ist hier nicht verfügbar");
+      return Promise.resolve(false);
+    }
+    return pending
+      .then((res) => {
+        if (res !== "granted") {
+          showLevelChip(true);
+          toast("Wasserwaage braucht die Bewegungsfreigabe");
+          return false;
+        }
+        attachLevelListener();
+        return true;
+      })
+      .catch(() => {
+        showLevelChip(true);
+        toast("Wasserwaage braucht die Bewegungsfreigabe");
+        return false;
+      });
+  }
+
+  function screenAngle() {
+    if (screen.orientation && typeof screen.orientation.angle === "number") return screen.orientation.angle;
+    if (typeof window.orientation === "number") return window.orientation;
+    return 0;
+  }
+
+  function tiltFromEvent(e) {
+    if (e.beta == null || e.gamma == null) return null;
+    const angle = screenAngle();
+    if (angle === 90) return e.beta;
+    if (angle === -90 || angle === 270) return -e.beta;
+    if (angle === 180) return -e.gamma;
+    return e.gamma;
   }
 
   function onOrient(e) {
-    const gamma = e.gamma || 0;
-    const beta = e.beta || 0;
-    const portrait = Math.abs(beta) > 40;
-    state.level = portrait ? gamma : gamma;
-    updateHorizon();
+    const raw = tiltFromEvent(e);
+    if (raw == null || Number.isNaN(raw)) return;
+    state.level = state.levelReady && state.levelSamples
+      ? state.level * 0.65 + raw * 0.35
+      : raw;
+    state.levelSamples = (state.levelSamples || 0) + 1;
+    if (!state.levelRaf) {
+      state.levelRaf = requestAnimationFrame(() => {
+        state.levelRaf = 0;
+        updateHorizon();
+      });
+    }
   }
 
   async function startCamera() {
@@ -286,8 +342,8 @@
       audio: false,
       video: {
         facingMode: { ideal: state.facing },
-        width: { ideal: 3840 },
-        height: { ideal: 2160 },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
         frameRate: { ideal: 30 },
       },
     };
@@ -308,14 +364,6 @@
   async function refineTrack() {
     if (!state.track || !state.track.getCapabilities) return;
     const caps = state.track.getCapabilities();
-    const next = {};
-    if (caps.width && caps.width.max) next.width = caps.width.max;
-    if (caps.height && caps.height.max) next.height = caps.height.max;
-    if (Object.keys(next).length) {
-      try {
-        await state.track.applyConstraints(next);
-      } catch (err) {}
-    }
     state.torchSupported = !!(caps.torch || (caps.fillLightMode && caps.fillLightMode.includes("torch")));
     $("btn-torch").hidden = !state.torchSupported;
     if (caps.zoom) {
@@ -887,20 +935,43 @@
     await runTimerThen(takePhoto);
   }
 
+  function waitForSource(source, timeout) {
+    if (FramedAnalyze.sourceReady(source)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if (FramedAnalyze.sourceReady(source)) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() - started > timeout) {
+          resolve(false);
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+  }
+
   async function scanScene() {
     if (state.coach) {
       clearCoach();
       return;
     }
+    if (state.scanning) return;
     state.scanning = true;
     els.scanline.hidden = false;
     els.scan.classList.add("is-cancel");
     els.scan.textContent = "✕";
     setHint("Suche dein Motiv...");
     haptic();
-    await new Promise((r) => setTimeout(r, 700));
     try {
-      const result = await FramedAnalyze.analyzeScene(currentSource(), {
+      const source = currentSource();
+      const ready = await waitForSource(source, 1200);
+      if (!ready) throw new Error("source-not-ready");
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const result = FramedAnalyze.analyzeScene(source, {
         level: Math.abs(state.level) < 1.15,
       });
       state.coach = result;
@@ -910,6 +981,8 @@
       startTracking();
     } catch (err) {
       setHint("Motiv nicht eindeutig – Rahmen selbst ziehen");
+      els.scan.classList.remove("is-cancel");
+      els.scan.innerHTML = '<span class="scan-spark" aria-hidden="true">✦</span>';
     }
     els.scanline.hidden = true;
     state.scanning = false;
@@ -1022,16 +1095,21 @@
   }
 
   function bindUi() {
-    $("btn-start").addEventListener("click", async () => {
+    $("btn-start").addEventListener("click", () => {
+      const levelPromise = requestLevelPermission();
       els.gate.hidden = true;
-      await enableLevel();
-      await bootCameraOrSample();
-      FramedAnalyze.loadDetector();
+      levelPromise.finally(() => {
+        bootCameraOrSample();
+      });
     });
-    $("btn-sample-start").addEventListener("click", async () => {
+    $("btn-sample-start").addEventListener("click", () => {
+      const levelPromise = requestLevelPermission();
       els.gate.hidden = true;
       loadSample(0);
-      FramedAnalyze.loadDetector();
+      levelPromise.catch(() => {});
+    });
+    $("btn-level-chip").addEventListener("click", () => {
+      requestLevelPermission();
     });
     $("btn-aspect").addEventListener("click", () => {
       const i = ASPECTS.indexOf(state.aspect);
@@ -1068,7 +1146,10 @@
     $("btn-more-close").addEventListener("click", () => {
       els.more.hidden = true;
     });
-    $("btn-level-enable").addEventListener("click", enableLevel);
+    $("btn-level-enable").addEventListener("click", () => {
+      requestLevelPermission();
+      els.more.hidden = true;
+    });
     $("btn-ev").addEventListener("click", () => {
       els.evSheet.hidden = !els.evSheet.hidden;
     });
@@ -1281,4 +1362,6 @@
   bindUi();
   registerSw();
   loadSample(0);
+  if (needsLevelPermission()) showLevelChip(false);
+  else attachLevelListener();
 })();

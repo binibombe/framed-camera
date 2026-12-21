@@ -1,210 +1,52 @@
 (function (global) {
-  const COCO_DE = {
-    person: "Person",
-    bicycle: "Fahrrad",
-    car: "Auto",
-    motorcycle: "Motorrad",
-    bus: "Bus",
-    truck: "LKW",
-    bird: "Vogel",
-    cat: "Katze",
-    dog: "Hund",
-    horse: "Pferd",
-    backpack: "Rucksack",
-    umbrella: "Schirm",
-    handbag: "Tasche",
-    bottle: "Flasche",
-    cup: "Tasse",
-    chair: "Stuhl",
-    "potted plant": "Pflanze",
-    bench: "Bank",
-    "traffic light": "Ampel",
-    "stop sign": "Schild",
-    boat: "Boot",
-    kite: "Drachen",
-    skateboard: "Skateboard",
-    surfboard: "Surfbrett",
-    "tennis racket": "Schläger",
-  };
+  const W = 160;
+  const H = 120;
 
-  let detector = null;
-  let detectorPromise = null;
-
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      const existing = document.querySelector('script[src="' + src + '"]');
-      if (existing) {
-        if (existing.dataset.loaded === "1") resolve();
-        else existing.addEventListener("load", () => resolve(), { once: true });
-        return;
-      }
-      const s = document.createElement("script");
-      s.src = src;
-      s.async = true;
-      s.onload = () => {
-        s.dataset.loaded = "1";
-        resolve();
-      };
-      s.onerror = () => reject(new Error("script"));
-      document.head.appendChild(s);
-    });
+  function sourceReady(source) {
+    if (!source) return false;
+    if (source.tagName === "VIDEO") {
+      return source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0;
+    }
+    if (source.tagName === "IMG") {
+      return source.complete && source.naturalWidth > 0;
+    }
+    return (source.width || source.videoWidth || 0) > 0;
   }
 
-  function loadDetector() {
-    if (detector) return Promise.resolve(detector);
-    if (detectorPromise) return detectorPromise;
-    detectorPromise = (async () => {
-      try {
-        await loadScript("./vendor/tf.min.js");
-        await loadScript("./vendor/coco-ssd.min.js");
-        if (!window.cocoSsd) return null;
-        detector = await window.cocoSsd.load({
-          base: "lite_mobilenet_v2",
-          modelUrl: "./vendor/coco/model.json",
-        });
-        return detector;
-      } catch (err) {
-        detectorPromise = null;
-        return null;
-      }
-    })();
-    return detectorPromise;
-  }
-
-  function grabFrame(source, maxW) {
+  function visibleCrop(source) {
     const sw = source.videoWidth || source.naturalWidth || source.width;
     const sh = source.videoHeight || source.naturalHeight || source.height;
-    const scale = Math.min(1, maxW / sw);
-    const w = Math.max(32, Math.round(sw * scale));
-    const h = Math.max(32, Math.round(sh * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(source, 0, 0, w, h);
-    return { canvas, ctx, w, h, image: ctx.getImageData(0, 0, w, h) };
-  }
-
-  function saliency(frame) {
-    const { w, h, image } = frame;
-    const d = image.data;
-    const n = w * h;
-    const lum = new Float32Array(n);
-    const sat = new Float32Array(n);
-    const score = new Float32Array(n);
-    let meanR = 0, meanG = 0, meanB = 0;
-    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      lum[p] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const max = Math.max(r, g, b), min = Math.min(r, g, b);
-      sat[p] = max === 0 ? 0 : (max - min) / max;
-      meanR += r; meanG += g; meanB += b;
-    }
-    meanR /= n; meanG /= n; meanB /= n;
-
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const p = y * w + x;
-        const gx = lum[p + 1] - lum[p - 1];
-        const gy = lum[p + w] - lum[p - w];
-        const edge = Math.min(1, Math.hypot(gx, gy) / 48);
-        const i = p * 4;
-        const color =
-          Math.hypot(d[i] - meanR, d[i + 1] - meanG, d[i + 2] - meanB) / 180;
-        const local =
-          Math.abs(lum[p] - (lum[p - 1] + lum[p + 1] + lum[p - w] + lum[p + w]) / 4) / 40;
-        let s = edge * 0.38 + Math.min(1, color) * 0.28 + sat[p] * 0.2 + Math.min(1, local) * 0.14;
-        const isSky =
-          y < h * 0.42 &&
-          d[i + 2] > d[i] + 12 &&
-          d[i + 2] > d[i + 1] &&
-          sat[p] < 0.45 &&
-          edge < 0.22;
-        if (isSky) s *= 0.18;
-        const cx = (x / w - 0.5) * 2;
-        const cy = (y / h - 0.5) * 2;
-        s *= 1.05 - 0.18 * (cx * cx + cy * cy);
-        score[p] = s;
-      }
-    }
-
-    const values = Array.from(score).sort((a, b) => a - b);
-    const thresh = values[Math.floor(values.length * 0.78)] || 0.2;
-    const seen = new Uint8Array(n);
-    const boxes = [];
-    const stack = [];
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const start = y * w + x;
-        if (seen[start] || score[start] < thresh) continue;
-        let minX = x, maxX = x, minY = y, maxY = y, sum = 0, count = 0;
-        let rSum = 0, gSum = 0, bSum = 0, satSum = 0;
-        stack.length = 0;
-        stack.push(start);
-        seen[start] = 1;
-        while (stack.length) {
-          const p = stack.pop();
-          const px = p % w;
-          const py = (p / w) | 0;
-          sum += score[p];
-          count++;
-          const i = p * 4;
-          rSum += d[i]; gSum += d[i + 1]; bSum += d[i + 2];
-          satSum += sat[p];
-          if (px < minX) minX = px;
-          if (px > maxX) maxX = px;
-          if (py < minY) minY = py;
-          if (py > maxY) maxY = py;
-          const neigh = [p - 1, p + 1, p - w, p + w];
-          for (let k = 0; k < 4; k++) {
-            const q = neigh[k];
-            if (q < 0 || q >= n || seen[q] || score[q] < thresh) continue;
-            seen[q] = 1;
-            stack.push(q);
-          }
-        }
-        if (count < n * 0.012) continue;
-        const bw = (maxX - minX + 1) / w;
-        const bh = (maxY - minY + 1) / h;
-        if (bw * bh > 0.82) continue;
-        const cx = (minX + maxX) / 2 / w;
-        const cy = (minY + maxY) / 2 / h;
-        const thirds =
-          1 -
-          Math.min(
-            Math.hypot(cx - 1 / 3, cy - 1 / 3),
-            Math.hypot(cx - 2 / 3, cy - 1 / 3),
-            Math.hypot(cx - 1 / 3, cy - 2 / 3),
-            Math.hypot(cx - 2 / 3, cy - 2 / 3)
-          );
-        const area = bw * bh;
-        const rank = (sum / count) * (0.55 + thirds * 0.45) * (area < 0.08 ? 0.8 : 1) * (area > 0.55 ? 0.7 : 1);
-        boxes.push({
-          x: minX / w,
-          y: minY / h,
-          w: bw,
-          h: bh,
-          rank,
-          r: rSum / count,
-          g: gSum / count,
-          b: bSum / count,
-          sat: satSum / count,
-        });
-      }
-    }
-    boxes.sort((a, b) => b.rank - a.rank);
-    return boxes[0] || {
-      x: 0.28, y: 0.28, w: 0.44, h: 0.4, rank: 0.2, r: 120, g: 120, b: 120, sat: 0.2,
+    const finder = document.getElementById("finder");
+    const fw = finder ? finder.clientWidth : sw;
+    const fh = finder ? finder.clientHeight : sh;
+    const scale = Math.max(fw / sw, fh / sh);
+    const vw = Math.min(sw, fw / scale);
+    const vh = Math.min(sh, fh / scale);
+    return {
+      sx: (sw - vw) / 2,
+      sy: (sh - vh) / 2,
+      vw,
+      vh,
     };
   }
 
+  function grabFrame(source) {
+    const crop = visibleCrop(source);
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(source, crop.sx, crop.sy, crop.vw, crop.vh, 0, 0, W, H);
+    return ctx.getImageData(0, 0, W, H);
+  }
+
   function labelFromColor(box) {
-    const purple = box.b > 95 && box.r > 80 && box.b + 8 >= box.g && box.sat > 0.2;
-    const warmBloom = box.sat > 0.34 && box.r > 160 && box.g > 80 && box.b < 110;
+    const purple = box.b > box.g + 30 && box.b > box.r + 12 && box.sat > 0.22;
+    const warmBloom = box.r > box.g + 35 && box.r > box.b + 40 && box.sat > 0.4;
     if (purple || warmBloom) return "Blüte";
-    if (box.g > box.r + 8 && box.g > box.b) return "Baum";
-    if (box.b > box.r && box.b > box.g && box.sat < 0.3) return "Landschaft";
-    if (Math.abs(box.r - box.g) < 12 && Math.abs(box.g - box.b) < 12) return "Struktur";
+    if (box.g > box.r + 10 && box.g > box.b + 4) return "Baum";
+    if (box.b >= box.r - 6 && box.sat < 0.36) return "Landschaft";
+    if (Math.abs(box.r - box.g) < 14 && Math.abs(box.g - box.b) < 14) return "Struktur";
     return "Motiv";
   }
 
@@ -216,15 +58,15 @@
       Math.min(Math.abs(cx - 1 / 3), Math.abs(cx - 2 / 3)) < 0.08 ||
       Math.min(Math.abs(cy - 1 / 3), Math.abs(cy - 2 / 3)) < 0.08;
     if (!level) return "Kamera gerade halten";
-    if (area < 0.12) return "Kontrastreiches Motiv – auf 2x zoomen";
+    if (area < 0.1) return "Kontrastreiches Motiv – auf 2x zoomen";
     if (!onThird) return "Auf Drittellinie ausrichten";
-    if (area > 0.5) return "Etwas zurückgehen und Luft lassen";
+    if (area > 0.52) return "Etwas zurückgehen und Luft lassen";
     return "Motiv sitzt – Horizont halten";
   }
 
   function padBox(box) {
-    const padX = Math.max(0.03, box.w * 0.08);
-    const padY = Math.max(0.03, box.h * 0.08);
+    const padX = Math.max(0.02, box.w * 0.06);
+    const padY = Math.max(0.02, box.h * 0.06);
     const x = Math.max(0, box.x - padX);
     const y = Math.max(0, box.y - padY);
     return {
@@ -235,63 +77,204 @@
     };
   }
 
-  async function detectObjects(source) {
-    const model = await loadDetector();
-    if (!model) return [];
-    try {
-      const preds = await model.detect(source, 8, 0.4);
-      return preds.map((p) => ({
-        label: COCO_DE[p.class] || p.class,
-        score: p.score,
-        x: p.bbox[0],
-        y: p.bbox[1],
-        w: p.bbox[2],
-        h: p.bbox[3],
-        raw: p.class,
-      }));
-    } catch (err) {
-      return [];
-    }
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
   }
 
-  async function analyzeScene(source, options) {
-    const level = !options || options.level !== false;
-    const frame = grabFrame(source, 192);
-    const sal = saliency(frame);
-    let box = padBox(sal);
-    let label = labelFromColor(sal);
-    let sourceKind = "saliency";
-
-    const sw = source.videoWidth || source.naturalWidth || source.width;
-    const sh = source.videoHeight || source.naturalHeight || source.height;
-    const objects = options && options.skipDetect
-      ? []
-      : await Promise.race([
-          detectObjects(source),
-          new Promise((resolve) => setTimeout(() => resolve([]), 900)),
-        ]);
-    if (objects && objects.length) {
-      objects.sort((a, b) => b.score * b.w * b.h - a.score * a.w * a.h);
-      const best = objects[0];
-      if (best.score >= 0.45) {
-        box = padBox({
-          x: best.x / sw,
-          y: best.y / sh,
-          w: best.w / sw,
-          h: best.h / sh,
-        });
-        label = best.label;
-        sourceKind = "detect";
+  function regionAround(mass, lum, data, sat, cx, cy, radius) {
+    let minX = W;
+    let minY = H;
+    let maxX = 0;
+    let maxY = 0;
+    let count = 0;
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let satSum = 0;
+    const x0 = Math.max(1, Math.floor(cx - radius));
+    const x1 = Math.min(W - 2, Math.ceil(cx + radius));
+    const y0 = Math.max(1, Math.floor(cy - radius));
+    const y1 = Math.min(H - 2, Math.ceil(cy + radius));
+    let peak = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) peak = Math.max(peak, mass[y * W + x]);
+    }
+    const cut = peak * 0.58;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const p = y * W + x;
+        if (mass[p] < cut) continue;
+        count++;
+        const i = p * 4;
+        rSum += data[i];
+        gSum += data[i + 1];
+        bSum += data[i + 2];
+        satSum += sat[p];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
     }
-
+    if (count < 18) {
+      minX = clamp(cx - 18, 1, W - 20);
+      maxX = minX + 36;
+      minY = clamp(cy - 16, 1, H - 18);
+      maxY = minY + 32;
+      count = 1;
+      rSum = 120;
+      gSum = 120;
+      bSum = 120;
+      satSum = 0.2;
+    }
     return {
-      box,
-      label,
-      tip: tipFor(box, level),
-      source: sourceKind,
+      x: minX / W,
+      y: minY / H,
+      w: (maxX - minX + 1) / W,
+      h: (maxY - minY + 1) / H,
+      r: rSum / count,
+      g: gSum / count,
+      b: bSum / count,
+      sat: satSum / count,
+      peak,
     };
   }
 
-  global.FramedAnalyze = { analyzeScene, loadDetector };
+  function findSubjects(image) {
+    const d = image.data;
+    const n = W * H;
+    const lum = new Float32Array(n);
+    const sat = new Float32Array(n);
+    const mass = new Float32Array(n);
+    let meanR = 0;
+    let meanG = 0;
+    let meanB = 0;
+
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      lum[p] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      sat[p] = max === 0 ? 0 : (max - min) / max;
+      meanR += r;
+      meanG += g;
+      meanB += b;
+    }
+    meanR /= n;
+    meanG /= n;
+    meanB /= n;
+
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const p = y * W + x;
+        const gx = lum[p + 1] - lum[p - 1];
+        const gy = lum[p + W] - lum[p - W];
+        const edge = Math.min(1, Math.hypot(gx, gy) / 42);
+        const i = p * 4;
+        const color = Math.min(1, Math.hypot(d[i] - meanR, d[i + 1] - meanG, d[i + 2] - meanB) / 150);
+        const purple = d[i + 2] > d[i + 1] + 8 && d[i] + 12 > d[i + 1] ? 0.42 : 0;
+        const bloom = d[i] > d[i + 1] + 30 && d[i] > d[i + 2] + 30 ? 0.28 : 0;
+        let s = sat[p] * 0.42 + color * 0.28 + edge * 0.08 + purple + bloom;
+        const smooth = edge < 0.16;
+        const blueSky = d[i + 2] > d[i] + 6 && d[i + 2] >= d[i + 1] - 6 && sat[p] < 0.42;
+        const brightSky = lum[p] > 150 && sat[p] < 0.34;
+        const sky = y < H * 0.52 && smooth && (blueSky || brightSky || sat[p] < 0.22);
+        if (sky) s *= 0.08;
+        if (y < H * 0.5 && edge < 0.2) s *= 0.22;
+        const cx = (x / W - 0.5) * 2;
+        const cy = (y / H - 0.5) * 2;
+        s *= 1.06 - 0.12 * (cx * cx + cy * cy);
+        mass[p] = s;
+      }
+    }
+
+    const subjects = [];
+    const suppressed = new Uint8Array(n);
+    for (let pass = 0; pass < 3; pass++) {
+      let best = 0;
+      let bx = W / 2;
+      let by = H / 2;
+      for (let y = 2; y < H - 2; y++) {
+        for (let x = 2; x < W - 2; x++) {
+          const p = y * W + x;
+          if (suppressed[p]) continue;
+          const local =
+            (mass[p] + mass[p - 1] + mass[p + 1] + mass[p - W] + mass[p + W]) / 5;
+          if (local > best) {
+            best = local;
+            bx = x;
+            by = y;
+          }
+        }
+      }
+      if (best < 0.12 && pass > 0) break;
+      const region = regionAround(mass, lum, d, sat, bx, by, pass === 0 ? 38 : 28);
+      if (region.w > 0.64 || region.h > 0.7) {
+        region.w = Math.min(region.w, 0.56);
+        region.h = Math.min(region.h, 0.58);
+        region.x = clamp(bx / W - region.w / 2, 0, 1 - region.w);
+        region.y = clamp(by / H - region.h / 2, 0, 1 - region.h);
+      }
+      if (region.h > 0.5) {
+        region.y = clamp(region.y + (region.h - 0.48) * 0.35, 0, 0.52);
+        region.h = 0.48;
+      }
+      let massSum = 0;
+      let edgeSum = 0;
+      let massCount = 0;
+      const rx0 = Math.max(1, Math.floor(region.x * W));
+      const ry0 = Math.max(1, Math.floor(region.y * H));
+      const rx1 = Math.min(W - 2, Math.ceil((region.x + region.w) * W));
+      const ry1 = Math.min(H - 2, Math.ceil((region.y + region.h) * H));
+      for (let y = ry0; y <= ry1; y++) {
+        for (let x = rx0; x <= rx1; x++) {
+          const p = y * W + x;
+          massSum += mass[p];
+          edgeSum += Math.abs(lum[p + 1] - lum[p - 1]) + Math.abs(lum[p + W] - lum[p - W]);
+          massCount++;
+        }
+      }
+      const structure = Math.min(1.6, edgeSum / Math.max(1, massCount) / 16);
+      region.peak = (massSum / Math.max(1, massCount)) * (0.35 + structure);
+      subjects.push(region);
+      const x0 = Math.max(0, Math.floor(region.x * W) - 4);
+      const y0 = Math.max(0, Math.floor(region.y * H) - 4);
+      const x1 = Math.min(W - 1, Math.ceil((region.x + region.w) * W) + 4);
+      const y1 = Math.min(H - 1, Math.ceil((region.y + region.h) * H) + 4);
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) suppressed[y * W + x] = 1;
+      }
+    }
+    subjects.sort((a, b) => b.peak - a.peak);
+    return subjects;
+  }
+
+  function analyzeScene(source, options) {
+    const started = performance.now();
+    if (!sourceReady(source)) {
+      throw new Error("source-not-ready");
+    }
+    const level = !options || options.level !== false;
+    const subjects = findSubjects(grabFrame(source)).map((raw) => {
+      const box = padBox(raw);
+      return {
+        box,
+        label: labelFromColor(raw),
+        rank: raw.peak,
+      };
+    });
+    const best = subjects[0];
+    return {
+      box: best.box,
+      label: best.label,
+      tip: tipFor(best.box, level),
+      subjects,
+      source: "canvas",
+      ms: Math.round((performance.now() - started) * 10) / 10,
+    };
+  }
+
+  global.FramedAnalyze = { analyzeScene, sourceReady };
 })(window);

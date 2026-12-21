@@ -277,6 +277,20 @@ img, video, canvas { display: block; max-width: 100%; }
 .lb-169 { top: 18%; bottom: 18%; }
 .lb-239 { top: 28%; bottom: 28%; border-color: rgba(255,255,255,0.18); }
 
+.level-chip {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 7px 12px;
+  border-radius: 99px;
+  background: rgba(20, 20, 22, 0.88);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  pointer-events: auto;
+}
 .horizon {
   display: flex;
   align-items: center;
@@ -347,9 +361,7 @@ img, video, canvas { display: block; max-width: 100%; }
   bottom: -28px;
   padding: 5px 9px;
   border-radius: 99px;
-  background: rgba(20, 20, 22, 0.72);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: rgba(20, 20, 22, 0.82);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -385,10 +397,8 @@ img, video, canvas { display: block; max-width: 100%; }
   border-radius: 99px;
   font-size: 12px;
   font-weight: 650;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
-.pill-dark { background: rgba(20,20,22,0.7); color: #fff; }
+.pill-dark { background: rgba(20,20,22,0.82); color: #fff; }
 .pill-ready { background: var(--yellow); color: #111; }
 
 .hud-bottom {
@@ -410,9 +420,7 @@ img, video, canvas { display: block; max-width: 100%; }
   bottom: 46px;
   padding: 6px 9px;
   border-radius: 99px;
-  background: var(--glass);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(22, 22, 24, 0.82);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
@@ -426,9 +434,7 @@ img, video, canvas { display: block; max-width: 100%; }
   gap: 2px;
   padding: 4px;
   border-radius: 99px;
-  background: rgba(22, 22, 24, 0.55);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(22, 22, 24, 0.82);
 }
 .zoom-btn, .zoom-flip {
   min-width: 36px;
@@ -582,9 +588,7 @@ img, video, canvas { display: block; max-width: 100%; }
 .gate {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.72);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background: rgba(0,0,0,0.88);
   display: grid;
   place-items: center;
   z-index: 30;
@@ -668,9 +672,7 @@ img, video, canvas { display: block; max-width: 100%; }
   align-items: center;
   padding: 12px 14px;
   border-radius: 16px;
-  background: rgba(28,28,30,0.86);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: rgba(28,28,30,0.94);
   font-size: 13px;
   font-weight: 600;
 }
