@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Framed" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta
+      name="description"
+      content="Framed ist ein Kamera-Coach fürs iPhone: Motiv finden, Horizont halten, Film-Looks entwickeln."
+    />
+    <title>Framed</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+    <link rel="stylesheet" href="./css/app.css" />
+  </head>
+  <body>
+    <div id="app">
+      <section id="view-camera" class="screen" aria-label="Kamera">
+        <header class="topbar">
+          <button id="btn-aspect" class="chip chip-aspect" type="button" aria-label="Seitenverhältnis">
+            <span class="aspect-glyph" aria-hidden="true"></span>
+            <span id="aspect-label">3:4</span>
+            <svg class="chev" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2.2 4.2 6 8l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+          </button>
+          <div id="rec-pill" class="rec-pill" hidden>
+            <span class="rec-dot"></span>
+            <span>REC</span>
+            <strong id="rec-time">00:00</strong>
+          </div>
+          <div class="top-actions">
+            <button id="btn-torch" class="icon-btn" type="button" aria-label="Licht" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 10-14h-7l0-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button id="btn-timer" class="icon-btn" type="button" aria-label="Selbstauslöser">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="13" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M12 13V9.4M9.2 3.8h5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span id="timer-badge" class="mini-badge" hidden>3</span>
+            </button>
+            <button id="btn-grid" class="icon-btn" type="button" aria-label="Raster">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9h16M4 15h16M9 4v16M15 4v16" fill="none" stroke="currentColor" stroke-width="1.5" />
+              </svg>
+            </button>
+            <button id="btn-more" class="icon-btn" type="button" aria-label="Mehr">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="6" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="18" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="stage" class="stage">
+          <div id="finder" class="finder">
+            <video id="video" class="feed" playsinline muted autoplay></video>
+            <img id="sample" class="feed" alt="" hidden />
+            <img id="ghost" class="ghost" alt="" hidden />
+            <canvas id="live-look" class="feed live-look" hidden></canvas>
+
+            <div id="grid" class="grid" data-mode="thirds" aria-hidden="true"></div>
+            <div id="video-guides" class="video-guides" hidden aria-hidden="true">
+              <div class="safe-zone"></div>
+              <div class="safe-label safe-top">Status</div>
+              <div class="safe-label safe-bottom">Caption</div>
+              <div class="safe-label safe-right">Icons</div>
+              <div class="crosshair"></div>
+              <div class="letterbox lb-169"><span>16:9</span></div>
+              <div class="letterbox lb-239"><span>2.39</span></div>
+            </div>
+
+            <div id="horizon" class="horizon" aria-hidden="true">
+              <span class="h-seg h-left"></span>
+              <span class="h-pip"></span>
+              <span class="h-seg h-right"></span>
+            </div>
+
+            <div id="scanline" class="scanline" hidden></div>
+
+            <button id="subject" class="subject" type="button" hidden>
+              <span class="br tl"></span>
+              <span class="br tr"></span>
+              <span class="br bl"></span>
+              <span class="br brc"></span>
+              <span class="cross-tl" aria-hidden="true">+</span>
+              <span id="subject-label" class="subject-label">Motiv ↗</span>
+              <span class="handle nw" data-handle="nw"></span>
+              <span class="handle ne" data-handle="ne"></span>
+              <span class="handle sw" data-handle="sw"></span>
+              <span class="handle se" data-handle="se"></span>
+            </button>
+
+            <div class="finder-hud">
+              <div id="coach-pills" class="coach-pills" hidden>
+                <span id="coach-name" class="pill pill-dark">Motiv</span>
+                <span id="ready-badge" class="pill pill-ready" hidden>Bereit</span>
+              </div>
+
+              <div class="hud-bottom">
+                <button id="btn-ev" class="ev-pill" type="button">EV 0.0</button>
+                <div id="zoom-row" class="zoom-row" role="group" aria-label="Zoom">
+                  <button type="button" data-zoom="1" class="zoom-btn is-active">1x</button>
+                  <button type="button" data-zoom="2" class="zoom-btn">2x</button>
+                  <button type="button" data-zoom="3" class="zoom-btn">3x</button>
+                  <button id="btn-flip" class="zoom-flip" type="button" aria-label="Kamera wechseln">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M7 7h7.5A4.5 4.5 0 0 1 19 11.5V13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                      <path d="M7 7 9.4 4.6M7 7l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                      <path d="M17 17H9.5A4.5 4.5 0 0 1 5 12.5V11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                      <path d="M17 17 14.6 19.4M17 17l-2.4-2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                    </svg>
+                  </button>
+                </div>
+                <p id="hint" class="hint">Tippe ✦ um dein Motiv zu finden</p>
+              </div>
+            </div>
+
+            <div id="countdown" class="countdown" hidden>3</div>
+            <div id="draw-layer" class="draw-layer"></div>
+          </div>
+        </div>
+
+        <div id="fallback-bar" class="fallback-bar" hidden>
+          <button id="btn-gallery-fallback" class="text-btn" type="button">Foto aus Galerie wählen</button>
+          <button id="btn-next-sample" class="text-btn dim" type="button">Nächste Szene</button>
+        </div>
+
+        <div class="mode-switch" role="tablist" aria-label="Aufnahmemodus">
+          <button id="mode-photo" class="mode-btn is-active" type="button" role="tab" aria-selected="true">Foto</button>
+          <button id="mode-video" class="mode-btn" type="button" role="tab" aria-selected="false">Video</button>
+        </div>
+
+        <footer class="bottombar">
+          <button id="btn-last" class="thumb" type="button" aria-label="Letzte Aufnahme">
+            <img id="last-thumb" alt="" hidden />
+          </button>
+          <button id="btn-shutter" class="shutter" type="button" aria-label="Auslösen">
+            <span class="shutter-core"></span>
+          </button>
+          <button id="btn-scan" class="scan-btn" type="button" aria-label="Scannen">
+            <span class="scan-spark" aria-hidden="true">✦</span>
+          </button>
+        </footer>
+      </section>
+
+      <section id="view-editor" class="screen editor" hidden aria-label="Editor">
+        <div class="editor-top">
+          <div id="print-wrap" class="print-wrap" data-frame="specs">
+            <div class="print-photo">
+              <canvas id="editor-canvas"></canvas>
+              <div id="compare-hint" class="compare-hint">Halten für Original</div>
+            </div>
+            <div id="print-meta" class="print-meta">
+              <strong>Aufgenommen mit Framed</strong>
+              <span id="print-specs">1x · 3:4</span>
+            </div>
+          </div>
+          <p id="shot-meta" class="shot-meta">3:4 · 1x</p>
+          <button id="btn-auto" class="auto-btn" type="button">✦ Auto-Perfekt</button>
+          <p id="auto-summary" class="auto-summary" hidden></p>
+        </div>
+
+        <div class="editor-tabs" role="tablist">
+          <button class="tab is-active" data-tab="looks" type="button">Looks</button>
+          <button class="tab" data-tab="adjust" type="button">Anpassen</button>
+          <button class="tab" data-tab="fx" type="button">Effekte</button>
+          <button class="tab" data-tab="frames" type="button">Rahmen</button>
+        </div>
+
+        <div id="panel-looks" class="panel">
+          <div id="look-strip" class="look-strip"></div>
+        </div>
+        <div id="panel-adjust" class="panel" hidden>
+          <label class="slider-row"><span>Belichtung</span><input id="adj-exposure" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Kontrast</span><input id="adj-contrast" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Lichter</span><input id="adj-highlights" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Schatten</span><input id="adj-shadows" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Wärme</span><input id="adj-warmth" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Sättigung</span><input id="adj-sat" type="range" min="-100" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Fade</span><input id="adj-fade" type="range" min="0" max="100" value="0" /><em>0</em></label>
+          <label class="slider-row"><span>Korn</span><input id="adj-grain" type="range" min="0" max="100" value="0" /><em>0</em></label>
+        </div>
+        <div id="panel-fx" class="panel" hidden>
+          <label class="slider-row"><span>Filmkorn</span><input id="fx-grain" type="range" min="0" max="100" value="18" /><em>18</em></label>
+          <label class="slider-row"><span>Halation</span><input id="fx-halation" type="range" min="0" max="100" value="22" /><em>22</em></label>
+          <label class="slider-row"><span>Vignette</span><input id="fx-vignette" type="range" min="0" max="100" value="16" /><em>16</em></label>
+          <label class="slider-row"><span>Lichtleck</span><input id="fx-leak" type="range" min="0" max="100" value="0" /><em>0</em></label>
+        </div>
+        <div id="panel-frames" class="panel" hidden>
+          <div id="frame-strip" class="frame-strip"></div>
+        </div>
+
+        <footer class="editor-bar">
+          <button id="btn-delete" class="text-btn" type="button">Löschen</button>
+          <div class="history">
+            <button id="btn-undo" class="icon-btn" type="button" aria-label="Rückgängig">
+              <svg viewBox="0 0 24 24"><path d="M9 8H5V4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M5.4 8.2A7.2 7.2 0 1 1 6 17.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </button>
+            <button id="btn-redo" class="icon-btn" type="button" aria-label="Wiederholen">
+              <svg viewBox="0 0 24 24"><path d="M15 8h4V4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M18.6 8.2A7.2 7.2 0 1 0 18 17.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <button id="btn-save" class="save-btn" type="button">✓ Speichern</button>
+        </footer>
+      </section>
+
+      <section id="view-review" class="screen editor" hidden aria-label="Video Review">
+        <div class="editor-top">
+          <div class="print-wrap" data-frame="specs">
+            <div class="print-photo review-photo">
+              <video id="review-video" class="review-video" playsinline controls></video>
+              <canvas id="review-canvas" class="review-canvas" hidden></canvas>
+            </div>
+            <div class="print-meta">
+              <strong>Aufgenommen mit Framed</strong>
+              <span id="review-specs">Video · 1x</span>
+            </div>
+          </div>
+          <p id="review-meta" class="shot-meta">Video</p>
+        </div>
+        <div class="editor-tabs" role="tablist">
+          <button class="tab is-active" type="button">Looks</button>
+        </div>
+        <div class="panel">
+          <div id="review-look-strip" class="look-strip"></div>
+        </div>
+        <footer class="editor-bar">
+          <button id="btn-review-delete" class="text-btn" type="button">Löschen</button>
+          <button id="btn-review-play" class="text-btn" type="button">Abspielen</button>
+          <button id="btn-review-save" class="save-btn" type="button">✓ Speichern</button>
+        </footer>
+      </section>
+
+      <div id="flash" class="flash" hidden></div>
+
+      <div id="gate" class="gate">
+        <div class="gate-card">
+          <div class="gate-mark" aria-hidden="true"></div>
+          <h1>Framed</h1>
+          <p>Die Kamera mit Blick fürs Motiv. Tippe, um Kamera, Mikrofon und Wasserwaage zu aktivieren.</p>
+          <button id="btn-start" class="save-btn wide" type="button">Kamera starten</button>
+          <button id="btn-sample-start" class="text-btn" type="button">Beispielszene öffnen</button>
+        </div>
+      </div>
+
+      <div id="more-sheet" class="sheet" hidden>
+        <div class="sheet-card">
+          <header>
+            <h2>Werkzeuge</h2>
+            <button id="btn-more-close" class="icon-btn" type="button" aria-label="Schließen">✕</button>
+          </header>
+          <button id="btn-ghost" class="sheet-row" type="button">
+            <span>Ghost-Overlay</span>
+            <em id="ghost-state">Aus</em>
+          </button>
+          <label id="ghost-opacity-row" class="slider-row" hidden>
+            <span>Deckkraft</span>
+            <input id="ghost-opacity" type="range" min="10" max="80" value="38" />
+            <em>38</em>
+          </label>
+          <button id="btn-pick-ghost" class="sheet-row" type="button">Referenzfoto wählen</button>
+          <button id="btn-open-gallery" class="sheet-row" type="button">Foto aus Galerie wählen</button>
+          <button id="btn-level-enable" class="sheet-row" type="button">Wasserwaage aktivieren</button>
+        </div>
+      </div>
+
+      <div id="ev-sheet" class="ev-sheet" hidden>
+        <div class="ev-card">
+          <span>Belichtung</span>
+          <input id="ev-slider" type="range" min="-20" max="20" value="0" />
+          <strong id="ev-readout">0.0</strong>
+        </div>
+      </div>
+
+      <div id="toast" class="toast" hidden></div>
+      <input id="file-gallery" type="file" accept="image/*" hidden />
+      <input id="file-ghost" type="file" accept="image/*" hidden />
+    </div>
+    <script src="./js/looks.js"></script>
+    <script src="./js/analyze.js"></script>
+    <script src="./js/app.js"></script>
+  </body>
+</html>
