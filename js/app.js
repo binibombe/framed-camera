@@ -23,6 +23,9 @@
     facing: "environment",
     stream: null,
     track: null,
+    audioStream: null,
+    recordStream: null,
+    cameraStarting: false,
     usingSample: true,
     sampleIndex: 0,
     aspect: "3:4",
@@ -411,7 +414,71 @@
     }
   }
 
-  async function startCamera() {
+  const CAM_GRANTED_KEY = "framed_cam_granted";
+
+  function cameraWasGranted() {
+    try {
+      return localStorage.getItem(CAM_GRANTED_KEY) === "1";
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function markCameraGranted() {
+    try {
+      localStorage.setItem(CAM_GRANTED_KEY, "1");
+    } catch (err) {}
+  }
+
+  async function cameraPermissionGranted() {
+    try {
+      if (!navigator.permissions || !navigator.permissions.query) return false;
+      const status = await navigator.permissions.query({ name: "camera" });
+      return status && status.state === "granted";
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function cameraTrackLive() {
+    return !!(state.track && state.stream && state.track.readyState === "live");
+  }
+
+  async function resumePreview() {
+    if (!cameraTrackLive()) return false;
+    state.usingSample = false;
+    els.video.hidden = false;
+    els.sample.hidden = true;
+    els.fallback.hidden = true;
+    if (els.video.srcObject !== state.stream) els.video.srcObject = state.stream;
+    if (els.video.paused) {
+      try {
+        await els.video.play();
+      } catch (err) {}
+    }
+    return true;
+  }
+
+  function watchTrack(track, stream) {
+    if (!track || track._framedWatch) return;
+    track._framedWatch = true;
+    const recover = () => {
+      if (track !== state.track || state.usingSample) return;
+      if (document.visibilityState !== "visible") return;
+      resumeCameraIfNeeded();
+    };
+    track.addEventListener("ended", recover);
+    if (stream) stream.addEventListener("inactive", recover);
+  }
+
+  async function startCamera(options) {
+    const force = !!(options && options.force);
+    if (!force && cameraTrackLive()) {
+      await resumePreview();
+      return;
+    }
+    if (state.cameraStarting) return;
+    state.cameraStarting = true;
     stopStream();
     const constraints = {
       audio: false,
@@ -422,18 +489,24 @@
         frameRate: { ideal: 30 },
       },
     };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    state.stream = stream;
-    state.track = stream.getVideoTracks()[0];
-    els.video.srcObject = stream;
-    await els.video.play();
-    state.usingSample = false;
-    els.video.hidden = false;
-    els.sample.hidden = true;
-    els.fallback.hidden = true;
-    await refineTrack();
-    applyZoomVisual();
-    applyEvPreview();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      state.stream = stream;
+      state.track = stream.getVideoTracks()[0];
+      watchTrack(state.track, stream);
+      els.video.srcObject = stream;
+      await els.video.play();
+      state.usingSample = false;
+      els.video.hidden = false;
+      els.sample.hidden = true;
+      els.fallback.hidden = true;
+      markCameraGranted();
+      await refineTrack();
+      applyZoomVisual();
+      applyEvPreview();
+    } finally {
+      state.cameraStarting = false;
+    }
   }
 
   async function refineTrack() {
@@ -462,12 +535,20 @@
   }
 
   function stopStream() {
-    if (state.stream) {
-      state.stream.getTracks().forEach((t) => t.stop());
-    }
+    const stream = state.stream;
     state.stream = null;
     state.track = null;
     els.video.srcObject = null;
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stopMic();
+  }
+
+  function stopMic() {
+    if (state.audioStream) {
+      state.audioStream.getTracks().forEach((t) => t.stop());
+    }
+    state.audioStream = null;
+    state.recordStream = null;
   }
 
   function loadSample(index) {
@@ -489,6 +570,38 @@
     } catch (err) {
       loadSample(0);
     }
+  }
+
+  async function resumeCameraIfNeeded() {
+    if (state.usingSample || !els.gate.hidden) return;
+    if (await resumePreview()) return;
+    if (!cameraWasGranted() && !(await cameraPermissionGranted())) return;
+    try {
+      await startCamera({ force: true });
+      setHint("Tippe ✦ für den KI-Modus");
+    } catch (err) {
+      els.gate.hidden = false;
+    }
+  }
+
+  async function bootApp() {
+    const preferCamera = cameraWasGranted() || (await cameraPermissionGranted());
+    if (preferCamera) {
+      els.gate.hidden = true;
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no media");
+        await startCamera();
+        setHint("Tippe ✦ für den KI-Modus");
+        if (needsLevelPermission()) showLevelChip(true);
+        else attachLevelListener();
+        return;
+      } catch (err) {
+        els.gate.hidden = false;
+      }
+    }
+    loadSample(0);
+    if (needsLevelPermission()) showLevelChip(false);
+    else attachLevelListener();
   }
 
   function cropRectForCapture() {
@@ -967,10 +1080,17 @@
 
   async function ensureMicStream() {
     if (!state.stream) return null;
+    if (state.recordStream && state.recordStream.getAudioTracks().some((t) => t.readyState === "live")) {
+      return state.recordStream;
+    }
     try {
       const audio = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      audio.getAudioTracks().forEach((t) => state.stream.addTrack(t));
-      return state.stream;
+      state.audioStream = audio;
+      state.recordStream = new MediaStream([
+        ...state.stream.getVideoTracks(),
+        ...audio.getAudioTracks(),
+      ]);
+      return state.recordStream;
     } catch (err) {
       return state.stream;
     }
@@ -1022,6 +1142,7 @@
   }
 
   function finishRecording(mime) {
+    stopMic();
     const blob = new Blob(state.chunks, { type: mime });
     const url = URL.createObjectURL(blob);
     state.lastVideo = { blob, url, mime, duration: (Date.now() - state.recStarted) / 1000 };
@@ -1448,7 +1569,7 @@
       els.more.hidden = true;
       if (!state.usingSample) {
         try {
-          await startCamera();
+          await startCamera({ force: true });
         } catch (err) {
           loadSample(state.sampleIndex);
         }
@@ -1562,6 +1683,7 @@
     $("btn-delete").addEventListener("click", () => {
       els.editor.hidden = true;
       els.camera.hidden = false;
+      resumeCameraIfNeeded();
       if (state.coach) {
         placeSubject(state.coach.box, state.coach.label, state.custom);
         startTracking();
@@ -1583,6 +1705,7 @@
       cancelAnimationFrame(state.reviewRaf);
       els.review.hidden = true;
       els.camera.hidden = false;
+      resumeCameraIfNeeded();
     });
     $("btn-review-play").addEventListener("click", () => {
       $("review-video").play();
@@ -1611,6 +1734,7 @@
       state.grid = 0;
     }
     applyGrid();
+    resumeCameraIfNeeded();
     if (!state.coach) setHint("Tippe ✦ für den KI-Modus");
   }
 
@@ -1647,6 +1771,13 @@
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") resumeCameraIfNeeded();
+  });
+  window.addEventListener("pageshow", () => {
+    resumeCameraIfNeeded();
+  });
+
   applyFinderAspect();
   applyGrid();
   applyEvPreview();
@@ -1654,7 +1785,5 @@
   bindDraw();
   bindUi();
   registerSw();
-  loadSample(0);
-  if (needsLevelPermission()) showLevelChip(false);
-  else attachLevelListener();
+  bootApp();
 })();
