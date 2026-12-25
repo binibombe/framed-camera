@@ -1,4 +1,4 @@
-const CACHE = "framed-v9";
+const CACHE = "framed-v10";
 const ASSETS = [
   "./",
   "./index.html",

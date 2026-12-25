@@ -197,7 +197,7 @@ img, video, canvas { display: block; max-width: 100%; }
   object-fit: cover;
   background: #000;
 }
-.feed { transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease; }
+.feed { transition: filter 0.2s ease; }
 .ghost { pointer-events: none; mix-blend-mode: normal; }
 .live-look { pointer-events: none; }
 

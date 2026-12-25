@@ -27,11 +27,18 @@
     sampleIndex: 0,
     aspect: "3:4",
     zoom: 1,
+    punchZoom: 1,
+    panX: 0,
+    panY: 0,
     hardwareZoom: false,
     autoZoom: false,
+    autoZoomReady: false,
     autoZoomPaused: false,
+    autoZoomTarget: 1,
     autoZoomAt: 0,
     zoomAnim: 0,
+    capturing: false,
+    aimZoom: 1,
     grid: 0,
     timer: 0,
     ev: 0,
@@ -152,21 +159,46 @@
     return z.toFixed(1).replace(".", ",") + "×";
   }
 
+  function visualZoom() {
+    return (state.hardwareZoom ? 1 : state.zoom) * state.punchZoom;
+  }
+
+  function captureZoom() {
+    return visualZoom();
+  }
+
+  function displayedZoom() {
+    return state.zoom * state.punchZoom;
+  }
+
   function applyZoomVisual() {
     const src = currentSource();
-    const z = state.hardwareZoom ? 1 : state.zoom;
+    const z = visualZoom();
+    const transform = "translate(" + state.panX.toFixed(2) + "px, " + state.panY.toFixed(2) + "px) scale(" + z + ")";
     src.dataset.zoom = String(z);
-    els.video.dataset.zoom = state.hardwareZoom ? "1" : String(state.zoom);
-    els.sample.dataset.zoom = String(state.zoom);
-    src.style.transform = "scale(" + z + ")";
-    els.ghost.style.transform = "scale(" + z + ")";
+    src.dataset.panX = String(state.panX);
+    src.dataset.panY = String(state.panY);
+    els.video.dataset.zoom = state.hardwareZoom ? String(state.punchZoom) : String(state.zoom * state.punchZoom);
+    els.video.dataset.panX = String(state.panX);
+    els.video.dataset.panY = String(state.panY);
+    els.sample.dataset.zoom = String(state.zoom * state.punchZoom);
+    els.sample.dataset.panX = String(state.panX);
+    els.sample.dataset.panY = String(state.panY);
+    src.style.transform = transform;
+    els.ghost.style.transform = transform;
     document.querySelectorAll(".zoom-btn").forEach((btn) => {
       const value = Number(btn.dataset.zoom);
       btn.classList.toggle("is-active", Math.abs(value - state.zoom) < 0.08);
     });
     if (els.autoZoomPill) {
-      els.autoZoomPill.hidden = !state.autoZoom;
-      els.autoZoomPill.textContent = "✦ Auto-Zoom " + formatZoom(state.zoom);
+      const showReady = state.autoZoomReady && !state.autoZoomPaused && !state.capturing;
+      const showPunch = state.capturing && state.punchZoom > 1.02;
+      els.autoZoomPill.hidden = !(showReady || showPunch || state.autoZoom);
+      if (showPunch || state.autoZoom) {
+        els.autoZoomPill.textContent = "✦ Auto-Zoom " + formatZoom(displayedZoom());
+      } else if (showReady) {
+        els.autoZoomPill.textContent = "✦ Auto-Zoom bereit " + formatZoom(state.autoZoomTarget);
+      }
     }
   }
 
@@ -268,7 +300,7 @@
         state.coach.label = next.label;
         placeSubject(state.coach.box, state.coach.label, false);
         updateReady();
-        if (!state.autoZoom && !state.autoZoomPaused) maybeAutoZoom(next);
+        armAutoZoom(next);
       } catch (err) {
       } finally {
         state.tracking = false;
@@ -293,8 +325,8 @@
     els.coachPills.hidden = true;
     els.readyBadge.hidden = true;
     setKiState(false);
-    if (state.autoZoom && !state.autoZoomPaused) animateZoom(1, { auto: true });
     state.autoZoom = false;
+    state.autoZoomReady = false;
     state.autoZoomPaused = false;
     applyZoomVisual();
     setHint("Tippe ✦ für den KI-Modus");
@@ -466,11 +498,13 @@
     let ch = h;
     if (w / h > target) cw = h * target;
     else ch = w / target;
-    const zoom = state.hardwareZoom ? 1 : state.zoom;
+    const zoom = captureZoom();
     cw /= zoom;
     ch /= zoom;
-    const cx = w / 2;
-    const cy = h / 2;
+    const finderW = Math.max(1, els.finder.clientWidth);
+    const finderH = Math.max(1, els.finder.clientHeight);
+    const cx = w / 2 - (state.panX / finderW) * cw;
+    const cy = h / 2 - (state.panY / finderH) * ch;
     let x = cx - cw / 2;
     let y = cy - ch / 2;
     x = Math.max(0, Math.min(w - cw, x));
@@ -503,7 +537,7 @@
     return (
       state.aspect +
       " · " +
-      state.zoom +
+      displayedZoom().toFixed(1) +
       "x · EV " +
       (state.ev >= 0 ? "+" : "") +
       state.ev.toFixed(1) +
@@ -530,7 +564,7 @@
     els.review.hidden = true;
     els.editor.hidden = false;
     $("shot-meta").textContent = shotStamp();
-    $("print-specs").textContent = state.zoom + "x · " + state.aspect + " · " + new Date().toLocaleString("de-DE");
+    $("print-specs").textContent = displayedZoom().toFixed(1) + "x · " + state.aspect + " · " + new Date().toLocaleString("de-DE");
     $("print-wrap").dataset.frame = state.frame;
     buildLookStrip();
     buildFrameStrip();
@@ -775,6 +809,150 @@
     openEditor(canvas);
   }
 
+  function shouldPunchToMotif() {
+    return (
+      state.mode === "photo" &&
+      !!state.coach &&
+      !state.autoZoomPaused &&
+      state.autoZoomReady &&
+      framingMoveNeeded()
+    );
+  }
+
+  function framingMoveNeeded() {
+    if (!state.coach || !state.coach.box) return false;
+    const target = framingTarget(state.coach.box);
+    const cx = state.coach.box.x + state.coach.box.w / 2;
+    const cy = state.coach.box.y + state.coach.box.h / 2;
+    const offCenter = Math.hypot(cx - 0.5, cy - 0.5) > 0.06;
+    return target.zoom > displayedZoom() + 0.08 || (offCenter && target.zoom > displayedZoom() + 0.05);
+  }
+
+  function framingTarget(box) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const suggested = suggestedZoom(box);
+    const centerZoomX = Math.abs(cx - 0.5) < 0.49 ? 1 / Math.max(0.08, 1 - 2 * Math.abs(cx - 0.5)) : 3;
+    const centerZoomY = Math.abs(cy - 0.5) < 0.49 ? 1 / Math.max(0.08, 1 - 2 * Math.abs(cy - 0.5)) : 3;
+    const zoom = Math.max(displayedZoom(), suggested, Math.min(3, centerZoomX), Math.min(3, centerZoomY));
+    const clamped = Math.max(1, Math.min(3, Math.round(zoom * 10) / 10));
+    const fw = Math.max(1, els.finder.clientWidth);
+    const fh = Math.max(1, els.finder.clientHeight);
+    const punch = clamped / Math.max(1, state.zoom);
+    const visual = (state.hardwareZoom ? 1 : state.zoom) * punch;
+    let panX = -(cx - 0.5) * fw * visual;
+    let panY = -(cy - 0.5) * fh * visual;
+    const maxX = Math.max(0, ((visual - 1) * fw) / 2);
+    const maxY = Math.max(0, ((visual - 1) * fh) / 2);
+    panX = Math.max(-maxX, Math.min(maxX, panX));
+    panY = Math.max(-maxY, Math.min(maxY, panY));
+    return { zoom: clamped, punch, panX, panY };
+  }
+
+  function armAutoZoom(result) {
+    if (state.autoZoomPaused || !state.coach) {
+      state.autoZoomReady = false;
+      applyZoomVisual();
+      return;
+    }
+    const box = (result && result.box) || state.coach.box;
+    const strong = motifIsStrong(result || state.coach);
+    const target = framingTarget(box);
+    state.autoZoomTarget = target.zoom;
+    state.autoZoomReady = strong || framingMoveNeeded();
+    applyZoomVisual();
+    if (state.autoZoomReady) {
+      setHint("Motiv bereit · Auslösen zoomt ran");
+    }
+  }
+
+  function panForMotif(box, visual) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const fw = Math.max(1, els.finder.clientWidth);
+    const fh = Math.max(1, els.finder.clientHeight);
+    let panX = -(cx - 0.5) * fw * visual;
+    let panY = -(cy - 0.5) * fh * visual;
+    const maxX = Math.max(0, ((visual - 1) * fw) / 2);
+    const maxY = Math.max(0, ((visual - 1) * fh) / 2);
+    return {
+      panX: Math.max(-maxX, Math.min(maxX, panX)),
+      panY: Math.max(-maxY, Math.min(maxY, panY)),
+    };
+  }
+
+  function animatePunch(target, duration) {
+    const startPunch = state.punchZoom;
+    const box = state.coach && state.coach.box;
+    const started = performance.now();
+    const ms = duration == null ? 420 : duration;
+    cancelAnimationFrame(state.zoomAnim);
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const t = ms <= 0 ? 1 : Math.min(1, (now - started) / ms);
+        const eased = 1 - Math.pow(1 - t, 3);
+        state.punchZoom = startPunch + (target.punch - startPunch) * eased;
+        const visual = visualZoom();
+        const pan = box ? panForMotif(box, visual) : { panX: 0, panY: 0 };
+        state.panX = pan.panX;
+        state.panY = pan.panY;
+        applyZoomVisual();
+        if (t < 1) {
+          state.zoomAnim = requestAnimationFrame(step);
+          return;
+        }
+        state.punchZoom = target.punch;
+        const endPan = box ? panForMotif(box, visualZoom()) : { panX: target.panX, panY: target.panY };
+        state.panX = endPan.panX;
+        state.panY = endPan.panY;
+        applyZoomVisual();
+        resolve();
+      };
+      state.zoomAnim = requestAnimationFrame(step);
+    });
+  }
+
+  async function restoreAimFraming() {
+    state.punchZoom = 1;
+    state.panX = 0;
+    state.panY = 0;
+    state.zoom = state.aimZoom || state.zoom;
+    state.autoZoom = false;
+    if (state.hardwareZoom) await setHardwareZoom(state.zoom);
+    applyZoomVisual();
+    if (state.coach) placeSubject(state.coach.box, state.coach.label, state.custom);
+  }
+
+  async function capturePhotoWithMotif() {
+    if (state.capturing) return;
+    state.capturing = true;
+    state.aimZoom = state.zoom;
+    stopTracking();
+    try {
+      if (shouldPunchToMotif()) {
+        const target = framingTarget(state.coach.box);
+        els.subject.hidden = true;
+        setHint("Zoomt aufs Motiv…");
+        state.autoZoom = true;
+        await animatePunch(target, 420);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      await takePhoto();
+    } finally {
+      await restoreAimFraming();
+      state.capturing = false;
+      state.autoZoom = false;
+      if (state.coach && !els.camera.hidden) {
+        placeSubject(state.coach.box, state.coach.label, state.custom);
+        startTracking();
+        armAutoZoom(state.coach);
+      } else if (state.coach) {
+        armAutoZoom(state.coach);
+      }
+      applyZoomVisual();
+    }
+  }
+
   function pickRecorderMime() {
     const types = [
       "video/mp4;codecs=avc1",
@@ -966,12 +1144,13 @@
   }
 
   async function onShutter() {
+    if (state.capturing) return;
     if (state.mode === "video") {
       if (state.recording) stopRecording();
       else await runTimerThen(startRecording);
       return;
     }
-    await runTimerThen(takePhoto);
+    await runTimerThen(capturePhotoWithMotif);
   }
 
   function waitForSource(source, timeout) {
@@ -1018,16 +1197,7 @@
       placeSubject(result.box, result.label, false);
       setHint(result.tip);
       updateReady();
-      await maybeAutoZoom(result);
-      if (state.autoZoom) {
-        result = FramedAnalyze.analyzeScene(currentSource(), {
-          level: Math.abs(state.level) < 1.15,
-        });
-        state.coach = result;
-        placeSubject(result.box, result.label, false);
-        setHint(result.tip);
-        updateReady();
-      }
+      armAutoZoom(result);
       setKiState(true);
       startTracking();
     } catch (err) {
@@ -1052,29 +1222,23 @@
     return rank >= 0.18 && area >= 0.05 && area < 0.36;
   }
 
-  async function maybeAutoZoom(result) {
-    if (state.autoZoomPaused || !motifIsStrong(result)) return;
-    const next = suggestedZoom(result.box);
-    if (next < state.zoom + 0.25) return;
-    if (Date.now() - state.autoZoomAt < 2200 && state.autoZoom) return;
-    state.autoZoom = true;
-    state.autoZoomAt = Date.now();
-    await animateZoom(next, { auto: true });
-    setHint("Motiv näher herangeholt · " + (result.tip || "Rahmen halten"));
-  }
-
   function animateZoom(target, options) {
     const goal = Math.max(1, Math.min(3, target));
     const start = state.zoom;
+    const startX = state.panX;
+    const startY = state.panY;
     const started = performance.now();
     const duration = options && options.instant ? 0 : 480;
     cancelAnimationFrame(state.zoomAnim);
-    if (!(options && options.auto)) state.autoZoom = false;
+    state.punchZoom = 1;
+    state.autoZoom = false;
     return new Promise((resolve) => {
       const step = (now) => {
         const t = duration <= 0 ? 1 : Math.min(1, (now - started) / duration);
         const eased = 1 - Math.pow(1 - t, 3);
         state.zoom = start + (goal - start) * eased;
+        state.panX = startX * (1 - eased);
+        state.panY = startY * (1 - eased);
         applyZoomVisual();
         if (state.hardwareZoom) setHardwareZoom(state.zoom);
         if (t < 1) {
@@ -1082,6 +1246,9 @@
           return;
         }
         state.zoom = goal;
+        state.aimZoom = goal;
+        state.panX = 0;
+        state.panY = 0;
         applyZoomVisual();
         resolve();
       };
@@ -1091,11 +1258,7 @@
 
   function zoomTowardSubject() {
     if (!state.coach) return;
-    const next = suggestedZoom(state.coach.box);
-    state.autoZoomPaused = true;
-    state.autoZoom = false;
-    animateZoom(Math.max(state.zoom, next));
-    setHint("Auf das Motiv ausgerichtet");
+    setHint("Motiv bereit · Auslösen zoomt ran");
     haptic();
   }
 
@@ -1103,8 +1266,11 @@
     if (manual) {
       state.autoZoomPaused = true;
       state.autoZoom = false;
+      state.autoZoomReady = false;
+      setHint("Zoom gewählt · Auslösen ohne Auto-Zoom");
     }
-    await animateZoom(z, { auto: !manual && state.autoZoom });
+    await animateZoom(z);
+    if (state.coach && !state.autoZoomPaused) armAutoZoom(state.coach);
   }
 
   function bindDraw() {
@@ -1261,10 +1427,12 @@
       els.evSheet.hidden = !els.evSheet.hidden;
     });
     els.autoZoomPill.addEventListener("click", () => {
+      if (state.capturing) return;
       state.autoZoomPaused = true;
       state.autoZoom = false;
-      animateZoom(1);
-      setHint("Zoom zurück auf 1×");
+      state.autoZoomReady = false;
+      applyZoomVisual();
+      setHint("Auto-Zoom aus · Auslösen ohne Zoom");
       haptic();
     });
     $("ev-slider").addEventListener("input", () => {
@@ -1394,6 +1562,11 @@
     $("btn-delete").addEventListener("click", () => {
       els.editor.hidden = true;
       els.camera.hidden = false;
+      if (state.coach) {
+        placeSubject(state.coach.box, state.coach.label, state.custom);
+        startTracking();
+        armAutoZoom(state.coach);
+      }
     });
     $("btn-undo").addEventListener("click", () => {
       if (state.history.length < 2) return;

@@ -23,14 +23,15 @@
     const vw = Math.min(sw, fw / scale);
     const vh = Math.min(sh, fh / scale);
     const zoom = Math.max(1, Number(source.dataset.zoom || 1));
+    const panX = Number(source.dataset.panX || 0);
+    const panY = Number(source.dataset.panY || 0);
     const zw = vw / zoom;
     const zh = vh / zoom;
-    return {
-      sx: (sw - vw) / 2 + (vw - zw) / 2,
-      sy: (sh - vh) / 2 + (vh - zh) / 2,
-      vw: zw,
-      vh: zh,
-    };
+    let sx = (sw - vw) / 2 + (vw - zw) / 2 - (panX / Math.max(1, fw)) * zw;
+    let sy = (sh - vh) / 2 + (vh - zh) / 2 - (panY / Math.max(1, fh)) * zh;
+    sx = Math.max(0, Math.min(sw - zw, sx));
+    sy = Math.max(0, Math.min(sh - zh, sy));
+    return { sx, sy, vw: zw, vh: zh };
   }
 
   function grabFrame(source) {
