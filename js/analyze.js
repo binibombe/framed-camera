@@ -22,11 +22,14 @@
     const scale = Math.max(fw / sw, fh / sh);
     const vw = Math.min(sw, fw / scale);
     const vh = Math.min(sh, fh / scale);
+    const zoom = Math.max(1, Number(source.dataset.zoom || 1));
+    const zw = vw / zoom;
+    const zh = vh / zoom;
     return {
-      sx: (sw - vw) / 2,
-      sy: (sh - vh) / 2,
-      vw,
-      vh,
+      sx: (sw - vw) / 2 + (vw - zw) / 2,
+      sy: (sh - vh) / 2 + (vh - zh) / 2,
+      vw: zw,
+      vh: zh,
     };
   }
 

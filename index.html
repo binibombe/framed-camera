@@ -26,44 +26,19 @@
     <div id="app">
       <section id="view-camera" class="screen" aria-label="Kamera">
         <header class="topbar">
-          <button id="btn-aspect" class="chip chip-aspect" type="button" aria-label="Seitenverhältnis">
-            <span class="aspect-glyph" aria-hidden="true"></span>
-            <span id="aspect-label">3:4</span>
-            <svg class="chev" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2.2 4.2 6 8l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-            </svg>
-          </button>
+          <p id="mode-status" class="mode-status">Foto</p>
           <div id="rec-pill" class="rec-pill" hidden>
             <span class="rec-dot"></span>
             <span>REC</span>
             <strong id="rec-time">00:00</strong>
           </div>
-          <div class="top-actions">
-            <button id="btn-torch" class="icon-btn" type="button" aria-label="Licht" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M13 2 4 14h7l-1 8 10-14h-7l0-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <button id="btn-timer" class="icon-btn" type="button" aria-label="Selbstauslöser">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="13" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6" />
-                <path d="M12 13V9.4M9.2 3.8h5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              </svg>
-              <span id="timer-badge" class="mini-badge" hidden>3</span>
-            </button>
-            <button id="btn-grid" class="icon-btn" type="button" aria-label="Raster">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 9h16M4 15h16M9 4v16M15 4v16" fill="none" stroke="currentColor" stroke-width="1.5" />
-              </svg>
-            </button>
-            <button id="btn-more" class="icon-btn" type="button" aria-label="Mehr">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="6" cy="12" r="1.5" fill="currentColor" />
-                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-                <circle cx="18" cy="12" r="1.5" fill="currentColor" />
-              </svg>
-            </button>
-          </div>
+          <button id="btn-more" class="icon-btn" type="button" aria-label="Mehr Werkzeuge">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="6" cy="12" r="1.5" fill="currentColor" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+              <circle cx="18" cy="12" r="1.5" fill="currentColor" />
+            </svg>
+          </button>
         </header>
 
         <div id="stage" class="stage">
@@ -74,7 +49,7 @@
             <canvas id="live-look" class="feed live-look" hidden></canvas>
 
             <div id="grid" class="grid" data-mode="thirds" aria-hidden="true"></div>
-            <div id="video-guides" class="video-guides" hidden aria-hidden="true">
+            <div id="video-guides" class="video-guides" hidden aria-hidden="true" style="display:none">
               <div class="safe-zone"></div>
               <div class="safe-label safe-top">Status</div>
               <div class="safe-label safe-bottom">Caption</div>
@@ -111,23 +86,15 @@
                 <span id="coach-name" class="pill pill-dark">Motiv</span>
                 <span id="ready-badge" class="pill pill-ready" hidden>Bereit</span>
               </div>
+              <button id="auto-zoom-pill" class="auto-zoom-pill" type="button" hidden>✦ Auto-Zoom 1,0×</button>
 
               <div class="hud-bottom">
-                <button id="btn-ev" class="ev-pill" type="button">EV 0.0</button>
                 <div id="zoom-row" class="zoom-row" role="group" aria-label="Zoom">
-                  <button type="button" data-zoom="1" class="zoom-btn is-active">1x</button>
-                  <button type="button" data-zoom="2" class="zoom-btn">2x</button>
-                  <button type="button" data-zoom="3" class="zoom-btn">3x</button>
-                  <button id="btn-flip" class="zoom-flip" type="button" aria-label="Kamera wechseln">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M7 7h7.5A4.5 4.5 0 0 1 19 11.5V13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                      <path d="M7 7 9.4 4.6M7 7l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                      <path d="M17 17H9.5A4.5 4.5 0 0 1 5 12.5V11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                      <path d="M17 17 14.6 19.4M17 17l-2.4-2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                    </svg>
-                  </button>
+                  <button type="button" data-zoom="1" class="zoom-btn is-active">1×</button>
+                  <button type="button" data-zoom="2" class="zoom-btn">2×</button>
+                  <button type="button" data-zoom="3" class="zoom-btn">3×</button>
                 </div>
-                <p id="hint" class="hint">Tippe ✦ um dein Motiv zu finden</p>
+                <p id="hint" class="hint">Tippe ✦ für den KI-Modus</p>
               </div>
             </div>
 
@@ -153,8 +120,9 @@
           <button id="btn-shutter" class="shutter" type="button" aria-label="Auslösen">
             <span class="shutter-core"></span>
           </button>
-          <button id="btn-scan" class="scan-btn" type="button" aria-label="Scannen">
+          <button id="btn-scan" class="scan-btn" type="button" aria-label="KI-Modus" aria-pressed="false">
             <span class="scan-spark" aria-hidden="true">✦</span>
+            <span class="scan-caption">KI</span>
           </button>
         </footer>
       </section>
@@ -253,9 +221,9 @@
         <div class="gate-card">
           <div class="gate-mark" aria-hidden="true"></div>
           <h1>Framed</h1>
-          <p>Die Kamera mit Blick fürs Motiv. Tippe, um Kamera, Mikrofon und Wasserwaage zu aktivieren.</p>
+          <p>Ein Tipp startet die Kamera. Danach fragt das iPhone nach Bewegung für die Wasserwaage.</p>
           <button id="btn-start" class="save-btn wide" type="button">Kamera starten</button>
-          <button id="btn-sample-start" class="text-btn" type="button">Beispielszene öffnen</button>
+          <button id="btn-sample-start" class="text-btn" type="button">Erst eine Beispielszene ansehen</button>
         </div>
       </div>
 
@@ -265,6 +233,30 @@
             <h2>Werkzeuge</h2>
             <button id="btn-more-close" class="icon-btn" type="button" aria-label="Schließen">✕</button>
           </header>
+          <button id="btn-aspect" class="sheet-row" type="button">
+            <span>Seitenverhältnis</span>
+            <em id="aspect-label">3:4</em>
+          </button>
+          <button id="btn-timer" class="sheet-row" type="button">
+            <span>Selbstauslöser</span>
+            <em id="timer-badge">Aus</em>
+          </button>
+          <button id="btn-grid" class="sheet-row" type="button">
+            <span>Raster</span>
+            <em id="grid-label">Drittel</em>
+          </button>
+          <button id="btn-ev" class="sheet-row" type="button">
+            <span>Belichtung</span>
+            <em id="ev-label">EV 0.0</em>
+          </button>
+          <button id="btn-torch" class="sheet-row" type="button" hidden>
+            <span>Licht</span>
+            <em id="torch-state">Aus</em>
+          </button>
+          <button id="btn-flip" class="sheet-row" type="button">
+            <span>Kamera wechseln</span>
+            <em id="facing-label">Hinten</em>
+          </button>
           <button id="btn-ghost" class="sheet-row" type="button">
             <span>Ghost-Overlay</span>
             <em id="ghost-state">Aus</em>

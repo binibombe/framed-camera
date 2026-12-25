@@ -28,6 +28,10 @@
     aspect: "3:4",
     zoom: 1,
     hardwareZoom: false,
+    autoZoom: false,
+    autoZoomPaused: false,
+    autoZoomAt: 0,
+    zoomAnim: 0,
     grid: 0,
     timer: 0,
     ev: 0,
@@ -69,6 +73,7 @@
     liveLook: $("live-look"),
     grid: $("grid"),
     videoGuides: $("video-guides"),
+    autoZoomPill: $("auto-zoom-pill"),
     horizon: $("horizon"),
     scanline: $("scanline"),
     subject: $("subject"),
@@ -130,27 +135,47 @@
 
   function applyGrid() {
     const mode = GRID_MODES[state.grid];
-    els.grid.dataset.mode = mode.id === "video" ? "off" : mode.id;
-    els.videoGuides.hidden = mode.id !== "video";
+    const videoMode = state.mode === "video";
+    els.grid.dataset.mode = !videoMode && mode.id !== "off" && mode.id !== "video" ? mode.id : videoMode ? "off" : mode.id;
+    if (!videoMode && mode.id === "video") els.grid.dataset.mode = "thirds";
+    const showGuides = videoMode;
+    els.videoGuides.hidden = !showGuides;
+    els.videoGuides.classList.toggle("is-on", showGuides);
+    els.videoGuides.style.display = showGuides ? "block" : "none";
+    els.videoGuides.setAttribute("aria-hidden", showGuides ? "false" : "true");
+    $("grid-label").textContent = videoMode ? "Video" : mode.label;
     $("btn-grid").classList.toggle("is-on", mode.id !== "off");
     $("btn-grid").setAttribute("aria-label", "Raster " + mode.label);
+  }
+
+  function formatZoom(z) {
+    return z.toFixed(1).replace(".", ",") + "×";
   }
 
   function applyZoomVisual() {
     const src = currentSource();
     const z = state.hardwareZoom ? 1 : state.zoom;
+    src.dataset.zoom = String(z);
+    els.video.dataset.zoom = state.hardwareZoom ? "1" : String(state.zoom);
+    els.sample.dataset.zoom = String(state.zoom);
     src.style.transform = "scale(" + z + ")";
     els.ghost.style.transform = "scale(" + z + ")";
     document.querySelectorAll(".zoom-btn").forEach((btn) => {
-      btn.classList.toggle("is-active", Number(btn.dataset.zoom) === state.zoom);
+      const value = Number(btn.dataset.zoom);
+      btn.classList.toggle("is-active", Math.abs(value - state.zoom) < 0.08);
     });
+    if (els.autoZoomPill) {
+      els.autoZoomPill.hidden = !state.autoZoom;
+      els.autoZoomPill.textContent = "✦ Auto-Zoom " + formatZoom(state.zoom);
+    }
   }
 
   function applyEvPreview() {
     const filter = "brightness(" + Math.pow(2, state.ev).toFixed(3) + ")";
     els.video.style.filter = filter;
     els.sample.style.filter = filter;
-    $("btn-ev").textContent = "EV " + (state.ev >= 0 ? "+" : "") + state.ev.toFixed(1);
+    const label = "EV " + (state.ev >= 0 ? "+" : "") + state.ev.toFixed(1);
+    $("ev-label").textContent = label;
     $("btn-ev").classList.toggle("is-on", state.ev !== 0);
     $("ev-readout").textContent = (state.ev >= 0 ? "+" : "") + state.ev.toFixed(1);
     $("ev-slider").value = String(Math.round(state.ev * 10));
@@ -196,12 +221,17 @@
 
   function placeSubject(box, label, custom) {
     const r = els.finder.getBoundingClientRect();
+    const inset = 8;
+    const left = Math.max(inset, Math.min(r.width - inset - 24, box.x * r.width));
+    const top = Math.max(inset, Math.min(r.height - inset - 24, box.y * r.height));
+    const width = Math.max(24, Math.min(r.width - inset - left, box.w * r.width));
+    const height = Math.max(24, Math.min(r.height - inset - top, box.h * r.height));
     els.subject.hidden = false;
     els.subject.classList.toggle("is-custom", !!custom);
-    els.subject.style.left = box.x * r.width + "px";
-    els.subject.style.top = box.y * r.height + "px";
-    els.subject.style.width = box.w * r.width + "px";
-    els.subject.style.height = box.h * r.height + "px";
+    els.subject.style.left = left + "px";
+    els.subject.style.top = top + "px";
+    els.subject.style.width = width + "px";
+    els.subject.style.height = height + "px";
     els.subjectLabel.textContent = label + " ↗";
     state.custom = !!custom;
   }
@@ -238,11 +268,21 @@
         state.coach.label = next.label;
         placeSubject(state.coach.box, state.coach.label, false);
         updateReady();
+        if (!state.autoZoom && !state.autoZoomPaused) maybeAutoZoom(next);
       } catch (err) {
       } finally {
         state.tracking = false;
       }
     }, 480);
+  }
+
+  function setKiState(on) {
+    els.scan.classList.toggle("is-on", on);
+    els.scan.classList.remove("is-cancel");
+    els.scan.setAttribute("aria-pressed", on ? "true" : "false");
+    els.scan.innerHTML = on
+      ? '<span class="scan-spark" aria-hidden="true">✦</span><span class="scan-caption">An</span>'
+      : '<span class="scan-spark" aria-hidden="true">✦</span><span class="scan-caption">KI</span>';
   }
 
   function clearCoach() {
@@ -252,9 +292,12 @@
     els.subject.hidden = true;
     els.coachPills.hidden = true;
     els.readyBadge.hidden = true;
-    els.scan.classList.remove("is-cancel");
-    els.scan.innerHTML = '<span class="scan-spark" aria-hidden="true">✦</span>';
-    setHint(state.mode === "video" ? "Tippe ✦ um dein Motiv zu finden" : "Tippe ✦ um dein Motiv zu finden");
+    setKiState(false);
+    if (state.autoZoom && !state.autoZoomPaused) animateZoom(1, { auto: true });
+    state.autoZoom = false;
+    state.autoZoomPaused = false;
+    applyZoomVisual();
+    setHint("Tippe ✦ für den KI-Modus");
     updateReady();
   }
 
@@ -403,14 +446,14 @@
     els.fallback.hidden = false;
     els.sample.onload = () => applyZoomVisual();
     els.sample.src = SAMPLES[state.sampleIndex];
-    setHint("Beispielszene · Foto aus Galerie wählen");
+    setHint("Beispielszene · ✦ findet das Motiv");
   }
 
   async function bootCameraOrSample() {
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no media");
       await startCamera();
-      setHint("Tippe ✦ um dein Motiv zu finden");
+      setHint("Tippe ✦ für den KI-Modus");
     } catch (err) {
       loadSample(0);
     }
@@ -426,12 +469,8 @@
     const zoom = state.hardwareZoom ? 1 : state.zoom;
     cw /= zoom;
     ch /= zoom;
-    let cx = w / 2;
-    let cy = h / 2;
-    if (state.coach) {
-      cx = (state.coach.box.x + state.coach.box.w / 2) * w;
-      cy = (state.coach.box.y + state.coach.box.h / 2) * h;
-    }
+    const cx = w / 2;
+    const cy = h / 2;
     let x = cx - cw / 2;
     let y = cy - ch / 2;
     x = Math.max(0, Math.min(w - cw, x));
@@ -962,45 +1001,110 @@
     if (state.scanning) return;
     state.scanning = true;
     els.scanline.hidden = false;
+    setKiState(true);
     els.scan.classList.add("is-cancel");
-    els.scan.textContent = "✕";
-    setHint("Suche dein Motiv...");
+    setHint("Motiv wird gesucht…");
     haptic();
+    state.autoZoomPaused = false;
     try {
       const source = currentSource();
       const ready = await waitForSource(source, 1200);
       if (!ready) throw new Error("source-not-ready");
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const result = FramedAnalyze.analyzeScene(source, {
+      let result = FramedAnalyze.analyzeScene(source, {
         level: Math.abs(state.level) < 1.15,
       });
       state.coach = result;
       placeSubject(result.box, result.label, false);
       setHint(result.tip);
       updateReady();
+      await maybeAutoZoom(result);
+      if (state.autoZoom) {
+        result = FramedAnalyze.analyzeScene(currentSource(), {
+          level: Math.abs(state.level) < 1.15,
+        });
+        state.coach = result;
+        placeSubject(result.box, result.label, false);
+        setHint(result.tip);
+        updateReady();
+      }
+      setKiState(true);
       startTracking();
     } catch (err) {
-      setHint("Motiv nicht eindeutig – Rahmen selbst ziehen");
-      els.scan.classList.remove("is-cancel");
-      els.scan.innerHTML = '<span class="scan-spark" aria-hidden="true">✦</span>';
+      setHint("Motiv unklar – Rahmen selbst ziehen");
+      setKiState(false);
     }
     els.scanline.hidden = true;
     state.scanning = false;
   }
 
+  function suggestedZoom(box) {
+    const area = Math.max(0.04, box.w * box.h);
+    if (area >= 0.36) return 1;
+    const target = Math.sqrt(0.4 / area);
+    return Math.max(1.2, Math.min(2.4, Math.round(target * 10) / 10));
+  }
+
+  function motifIsStrong(result) {
+    if (!result || !result.box) return false;
+    const area = result.box.w * result.box.h;
+    const rank = result.subjects && result.subjects[0] ? result.subjects[0].rank : 0.3;
+    return rank >= 0.18 && area >= 0.05 && area < 0.36;
+  }
+
+  async function maybeAutoZoom(result) {
+    if (state.autoZoomPaused || !motifIsStrong(result)) return;
+    const next = suggestedZoom(result.box);
+    if (next < state.zoom + 0.25) return;
+    if (Date.now() - state.autoZoomAt < 2200 && state.autoZoom) return;
+    state.autoZoom = true;
+    state.autoZoomAt = Date.now();
+    await animateZoom(next, { auto: true });
+    setHint("Motiv näher herangeholt · " + (result.tip || "Rahmen halten"));
+  }
+
+  function animateZoom(target, options) {
+    const goal = Math.max(1, Math.min(3, target));
+    const start = state.zoom;
+    const started = performance.now();
+    const duration = options && options.instant ? 0 : 480;
+    cancelAnimationFrame(state.zoomAnim);
+    if (!(options && options.auto)) state.autoZoom = false;
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const t = duration <= 0 ? 1 : Math.min(1, (now - started) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        state.zoom = start + (goal - start) * eased;
+        applyZoomVisual();
+        if (state.hardwareZoom) setHardwareZoom(state.zoom);
+        if (t < 1) {
+          state.zoomAnim = requestAnimationFrame(step);
+          return;
+        }
+        state.zoom = goal;
+        applyZoomVisual();
+        resolve();
+      };
+      state.zoomAnim = requestAnimationFrame(step);
+    });
+  }
+
   function zoomTowardSubject() {
     if (!state.coach) return;
-    const area = state.coach.box.w * state.coach.box.h;
-    const next = area < 0.12 ? 3 : area < 0.22 ? 2 : state.zoom;
-    setZoom(next);
+    const next = suggestedZoom(state.coach.box);
+    state.autoZoomPaused = true;
+    state.autoZoom = false;
+    animateZoom(Math.max(state.zoom, next));
     setHint("Auf das Motiv ausgerichtet");
     haptic();
   }
 
-  async function setZoom(z) {
-    state.zoom = z;
-    if (state.hardwareZoom) await setHardwareZoom(z);
-    applyZoomVisual();
+  async function setZoom(z, manual) {
+    if (manual) {
+      state.autoZoomPaused = true;
+      state.autoZoom = false;
+    }
+    await animateZoom(z, { auto: !manual && state.autoZoom });
   }
 
   function bindDraw() {
@@ -1118,21 +1222,23 @@
       haptic();
     });
     $("btn-grid").addEventListener("click", () => {
-      state.grid = (state.grid + 1) % GRID_MODES.length;
+      do {
+        state.grid = (state.grid + 1) % GRID_MODES.length;
+      } while (state.mode === "photo" && GRID_MODES[state.grid].id === "video");
       applyGrid();
       toast("Raster: " + GRID_MODES[state.grid].label);
     });
     $("btn-timer").addEventListener("click", () => {
       state.timer = (state.timer + 1) % TIMERS.length;
       const v = TIMERS[state.timer];
-      $("timer-badge").hidden = !v;
-      $("timer-badge").textContent = String(v);
+      $("timer-badge").textContent = v ? v + " s" : "Aus";
       $("btn-timer").classList.toggle("is-on", !!v);
       toast(v ? "Timer " + v + "s" : "Timer aus");
     });
     $("btn-torch").addEventListener("click", async () => {
       if (!state.track || !state.torchSupported) return;
       state.torch = !state.torch;
+      $("torch-state").textContent = state.torch ? "An" : "Aus";
       try {
         await state.track.applyConstraints({ advanced: [{ torch: state.torch }] });
         $("btn-torch").classList.toggle("is-on", state.torch);
@@ -1151,17 +1257,27 @@
       els.more.hidden = true;
     });
     $("btn-ev").addEventListener("click", () => {
+      els.more.hidden = true;
       els.evSheet.hidden = !els.evSheet.hidden;
+    });
+    els.autoZoomPill.addEventListener("click", () => {
+      state.autoZoomPaused = true;
+      state.autoZoom = false;
+      animateZoom(1);
+      setHint("Zoom zurück auf 1×");
+      haptic();
     });
     $("ev-slider").addEventListener("input", () => {
       state.ev = Number($("ev-slider").value) / 10;
       applyEvPreview();
     });
     document.querySelectorAll(".zoom-btn").forEach((btn) => {
-      btn.addEventListener("click", () => setZoom(Number(btn.dataset.zoom)));
+      btn.addEventListener("click", () => setZoom(Number(btn.dataset.zoom), true));
     });
     $("btn-flip").addEventListener("click", async () => {
       state.facing = state.facing === "environment" ? "user" : "environment";
+      $("facing-label").textContent = state.facing === "user" ? "Vorne" : "Hinten";
+      els.more.hidden = true;
       if (!state.usingSample) {
         try {
           await startCamera();
@@ -1314,11 +1430,15 @@
     $("mode-video").setAttribute("aria-selected", mode === "video" ? "true" : "false");
     els.shutter.classList.toggle("is-video", mode === "video");
     els.shutter.setAttribute("aria-label", mode === "video" ? "Aufnehmen" : "Auslösen");
+    $("mode-status").textContent = mode === "video" ? "Video" : "Foto";
     if (mode === "video" && GRID_MODES[state.grid].id !== "video") {
       state.grid = GRID_MODES.findIndex((g) => g.id === "video");
-      applyGrid();
     }
-    setHint("Tippe ✦ um dein Motiv zu finden");
+    if (mode === "photo" && GRID_MODES[state.grid].id === "video") {
+      state.grid = 0;
+    }
+    applyGrid();
+    if (!state.coach) setHint("Tippe ✦ für den KI-Modus");
   }
 
   function onGallery(e) {
